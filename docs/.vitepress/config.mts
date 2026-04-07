@@ -9,7 +9,7 @@ export default withMermaid(
     // GitHub Pages 部署时需要设置 base
     // 如果仓库名是 claude-code-study，则 base: '/claude-code-study/'
     // 如果是 <username>.github.io 仓库，则删除这行
-    base: '/claude-code-study/',
+    base: '/claude-code-study-site/',
     themeConfig: {
       nav: [
         { text: '首页', link: '/' },
