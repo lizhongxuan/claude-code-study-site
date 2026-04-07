@@ -121,6 +121,73 @@ sequenceDiagram
 
 如果一个新工具忘记声明 `isReadOnly: true`，最坏情况是微压缩不清理它的旧结果（浪费上下文），而不是误删重要的写入历史。
 
+### 工具注册与条件加载
+
+所有工具在 `tools.ts` 中注册，支持条件加载：
+
+```typescript
+export function getAllBaseTools(): Tool[] {
+  return [
+    // 核心工具（总是可用）
+    AgentTool, BashTool, FileReadTool, FileEditTool,
+    FileWriteTool, GlobTool, GrepTool, WebFetchTool,
+
+    // 条件工具（需要特定环境或 feature flag）
+    ...(isTaskV2Enabled() ? [TaskCreateTool, TaskUpdateTool] : []),
+    ...(isWorktreeEnabled() ? [EnterWorktreeTool, ExitWorktreeTool] : []),
+    ...(isLSPEnabled() ? [LSPTool] : []),
+  ]
+}
+```
+
+### 工具池的多层过滤
+
+最终发送给模型的工具列表经过多层过滤和排序：
+
+```mermaid
+flowchart TD
+    All["所有工具 (60+)"] --> F1["过滤: isEnabled() === true"]
+    F1 --> F2["过滤: 移除被 deny 规则禁止的工具"]
+    F2 --> F3["添加: MCP 工具"]
+    F3 --> F4["去重: 同名工具保留内置版本"]
+    F4 --> F5["排序: 按名字排序"]
+    F5 --> Final["最终工具池"]
+
+    style F5 fill:#744210,color:#fff
+```
+
+按名字排序看似多余，实际上是为了 prompt cache——工具定义是 system prompt 的一部分，如果工具顺序变了，缓存就失效了。
+
+### 延迟加载：ToolSearch
+
+当工具太多时，每次都把所有工具定义发给模型很浪费 token。Claude Code 通过 `ToolSearch` 实现延迟加载：
+
+```
+初始请求: 只发送核心工具（Bash, FileRead, FileEdit, FileWrite, Grep, Glob）
+当模型需要其他工具时:
+  模型调用 ToolSearch("cron schedule")
+  → 系统返回 CronCreateTool 的定义
+  → 下一轮模型就可以使用 CronCreateTool
+```
+
+### 工具执行的 8 步流程
+
+```mermaid
+flowchart TD
+    A["1. 查找工具<br/>工具名 → 注册表查找"] --> B["2. 输入验证<br/>Zod Schema safeParse"]
+    B --> C["3. 前置钩子<br/>PreToolUse hooks"]
+    C --> D["4. 权限检查<br/>checkPermissions + canUseTool"]
+    D --> E["5. 执行工具<br/>tool.call()"]
+    E --> F["6. 后置钩子<br/>PostToolUse hooks"]
+    F --> G["7. 格式化结果<br/>mapToolResultToToolResultBlockParam"]
+    G --> H["8. 返回给模型"]
+
+    style D fill:#9b2c2c,color:#fff
+    style E fill:#276749,color:#fff
+```
+
+每一步都有错误处理。这种"层层把关"的设计确保了系统的健壮性——任何一步失败都会产生有意义的错误信息返回给模型。
+
 ## 设计原因
 
 - **类型安全**：`BuiltTool<D>` 在类型层面精确反映 `{...TOOL_DEFAULTS, ...def}` 的运行时行为，60+ 个工具零类型错误

@@ -201,6 +201,57 @@ export function MCPConnectionManager({
 
 子组件通过 `useMcpReconnect()` 和 `useMcpToggleEnabled()` hooks 获取重连和启停能力。
 
+### MCP 工具的命名与发现
+
+MCP 工具在 Claude Code 内部使用特殊的命名格式防止冲突：
+
+```
+mcp__服务器名__工具名
+
+例如：
+mcp__github__create_issue          GitHub 创建 Issue
+mcp__database__query_database      数据库查询
+mcp__slack__send_message           Slack 发消息
+```
+
+启动时，Claude Code 连接所有配置的 MCP 服务器并调用 `tools/list` 发现可用工具。这些工具被自动注册到 agent 的工具集中，对模型来说与内置工具无异——同样经过权限检查、同样支持 PreToolUse/PostToolUse hooks。
+
+### MCP 配置示例
+
+```json
+{
+  "mcpServers": {
+    "github": {
+      "command": "node",
+      "args": ["~/.mcp/github/index.js"],
+      "env": { "GITHUB_TOKEN": "ghp_xxxxxxxxxxxx" }
+    },
+    "database": {
+      "command": "python",
+      "args": ["~/.mcp/db-server/main.py"],
+      "env": { "DATABASE_URL": "postgres://localhost/mydb" }
+    }
+  }
+}
+```
+
+MCP 服务器可以用任何编程语言实现（Python、JavaScript、Go、Rust），只要遵循 MCP 协议。服务器在独立进程中运行，即使崩溃也不影响 Claude Code 本身——这是**安全隔离**的体现。
+
+### MCP 工具的权限控制
+
+MCP 工具同样受权限系统管控，支持通配符批量管理：
+
+```json
+{
+  "permissions": {
+    "alwaysAllow": ["mcp__github__list_issues"],
+    "alwaysDeny": ["mcp__database__drop_table"],
+    "alwaysAsk": ["mcp__slack__send_message"],
+    "alwaysDeny": ["mcp__dangerous_server__*"]
+  }
+}
+```
+
 ## 设计原因
 
 - **多传输协议**：stdio 适合本地工具，SSE/HTTP/WS 适合远程服务，InProcess 适合内嵌场景——覆盖所有部署模式
@@ -208,6 +259,8 @@ export function MCPConnectionManager({
 - **memoized 连接**：`connectToServer` 被 memoize，相同配置的服务器不会重复连接
 - **批量连接**：本地服务器 3 个一批，远程服务器 20 个一批并行连接，平衡启动速度和资源占用
 - **认证缓存**：needs-auth 状态缓存 15 分钟，避免 30+ 个服务器同时 401 时反复触发认证
+- **无限扩展性**：任何人都可以写 MCP 服务器提供任何功能，Claude Code 不需要为每种服务写适配代码
+- **标准化接口**：所有 MCP 工具都有统一的 JSON Schema 定义输入输出，模型不需要学习每种工具的特殊用法
 
 ## 应用场景
 

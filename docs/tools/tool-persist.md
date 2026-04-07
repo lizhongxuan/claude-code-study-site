@@ -126,6 +126,36 @@ function getPersistenceThreshold(toolName, declaredMax) {
 
 Read 工具的 `maxResultSizeChars` 设为 `Infinity`，因为落盘 Read 的结果会创建循环：Read → 文件 → Read → 文件...
 
+### 文件三剑客的安全分层
+
+落盘机制与文件工具的安全设计紧密配合。三个文件工具（Read/Edit/Write）的危险等级递增，安全检查也递增：
+
+| 工具 | 危险等级 | 安全检查 | 落盘行为 |
+|------|---------|---------|---------|
+| FileRead | 最低（只读） | 路径验证、2000 行限制 | `maxResultSizeChars: Infinity`（永不落盘） |
+| FileEdit | 中等（精确修改） | 唯一性匹配、差异显示、历史追踪 | 正常落盘阈值 |
+| FileWrite | 最高（覆写） | 路径验证 + 敏感文件检测 + **必须先读后写** | 正常落盘阈值 |
+
+FileWrite 的"必须先读后写"规则值得注意——如果文件已存在但模型没有先 Read 过它，Write 会被拒绝。这防止了模型在不了解文件内容的情况下覆盖重要文件。
+
+FileEdit 的唯一性要求也是一个精巧的设计：`old_string` 必须在文件中恰好匹配一次。如果有多个匹配，编辑失败并要求模型提供更多上下文。这比基于行号的替换更可靠——行号会因为插入/删除而变化，但文本内容是稳定的定位锚点。
+
+### 文件操作的历史追踪
+
+每次 FileEdit 和 FileWrite 操作都会被记录，支持回退：
+
+```typescript
+fileHistoryTrackEdit({
+  path: "src/app.ts",
+  previousContent: "旧内容...",
+  newContent: "新内容...",
+  timestamp: Date.now(),
+  editType: "FileEdit",
+})
+```
+
+这个历史记录与落盘机制互补——落盘保存工具输出的完整内容，历史追踪保存文件变更的完整记录。两者共同确保了信息的零损失。
+
 ### 消息级聚合预算
 
 除了单工具阈值，还有消息级聚合预算（200K 字符）。当一条消息中多个工具结果的总大小超过预算时，最大的结果会被落盘替换：
