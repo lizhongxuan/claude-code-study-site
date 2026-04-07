@@ -176,7 +176,7 @@ claude-code-study-site/
 ## 8. 实施计划
 
 ### Phase 1: 骨架搭建
-- 初始化 VitePress 项目
+- 初始化 VitePress项目
 - 配置侧边栏和导航
 - 创建首页
 - 创建所有 .md 文件（空壳 + 标题）
